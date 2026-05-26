@@ -447,8 +447,10 @@
       <!-- Drop zone -->
       <div id="dropzone" onclick="document.getElementById('file-input').click()">
         <span class="drop-icon">📡</span>
-        <div class="drop-title">Drop aerial image here</div>
-        <div class="drop-sub">or click to browse — JPG, PNG, WebP</div>
+        <div id="drop-msg">
+          <div class="drop-title">Drop aerial image here</div>
+          <div class="drop-sub">512 × 512 px only — JPG, PNG, WebP</div>
+        </div>
         <input type="file" id="file-input" accept="image/*"/>
       </div>
 
@@ -513,6 +515,8 @@
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
 
 <script>
+window.addEventListener('load', function() {
+
 // ─────────────────────────────────────────────
 // MAP SETUP
 // ─────────────────────────────────────────────
@@ -580,14 +584,18 @@ document.getElementById('pin-count').textContent = `${pinCount} sites flagged`;
 // ONNX MODEL  (mock until Anagh exports)
 // ─────────────────────────────────────────────
 
-// CLASS DEFINITIONS — update these when Anagh's model is ready
+// CLASS DEFINITIONS — matches Anagh model output order exactly
 const CLASSES = [
-  { name: "Turbid / contaminated water", severity: "high",   color: "#ef4444" },
-  { name: "Clear water source",          severity: "low",    color: "#22c55e" },
-  { name: "Open defecation zone",        severity: "high",   color: "#ef4444" },
-  { name: "Waste dump / latrine breach", severity: "high",   color: "#ef4444" },
-  { name: "Drainage blockage",           severity: "medium", color: "#f59e0b" },
-  { name: "Healthy vegetation / safe",   severity: "low",    color: "#22c55e" },
+  { name: "Turbid / Contaminated Water", severity: "high",   color: "#ef4444" },
+  { name: "Clear Water Source",          severity: "low",    color: "#22c55e" },
+  { name: "Open Defecation Zone",        severity: "high",   color: "#ef4444" },
+  { name: "Waste Dump / Latrine Breach", severity: "high",   color: "#ef4444" },
+  { name: "Drainage Blockage",           severity: "medium", color: "#f59e0b" },
+  { name: "Healthy Vegetation / Safe",   severity: "low",    color: "#22c55e" },
+  { name: "Clean",                       severity: "low",    color: "#22c55e" },
+  { name: "Turbid / Contaminated",       severity: "high",   color: "#ef4444" },
+  { name: "Health Contamination Hazard", severity: "high",   color: "#ef4444" },
+  { name: "Waste Sanitation Hazard",     severity: "high",   color: "#ef4444" },
 ];
 
 let ortSession = null;
@@ -613,22 +621,22 @@ function setModelStatus(ready, text) {
 // Real inference using onnxruntime-web
 async function realInference(imageElement) {
   const canvas = document.createElement('canvas');
-  canvas.width = 224; canvas.height = 224;
+  canvas.width = 512; canvas.height = 512;
   const ctx = canvas.getContext('2d');
-  ctx.drawImage(imageElement, 0, 0, 224, 224);
-  const imageData = ctx.getImageData(0, 0, 224, 224).data;
+  ctx.drawImage(imageElement, 0, 0, 512, 512);
+  const imageData = ctx.getImageData(0, 0, 512, 512).data;
 
-  // Normalise to float32 tensor [1, 3, 224, 224]
-  const float32 = new Float32Array(3 * 224 * 224);
+  // Normalise to float32 tensor [1, 3, 512, 512]
+  const float32 = new Float32Array(3 * 512 * 512);
   const mean = [0.485, 0.456, 0.406];
   const std  = [0.229, 0.224, 0.225];
-  for (let i = 0; i < 224 * 224; i++) {
+  for (let i = 0; i < 512 * 512; i++) {
     float32[i]                   = (imageData[i*4]   / 255 - mean[0]) / std[0];
-    float32[i + 224*224]         = (imageData[i*4+1] / 255 - mean[1]) / std[1];
-    float32[i + 224*224*2]       = (imageData[i*4+2] / 255 - mean[2]) / std[2];
+    float32[i + 512*512]         = (imageData[i*4+1] / 255 - mean[1]) / std[1];
+    float32[i + 512*512*2]       = (imageData[i*4+2] / 255 - mean[2]) / std[2];
   }
 
-  const tensor = new ort.Tensor('float32', float32, [1, 3, 224, 224]);
+  const tensor = new ort.Tensor('float32', float32, [1, 3, 512, 512]);
   const feeds = {};
   feeds[ortSession.inputNames[0]] = tensor;
   const results = await ortSession.run(feeds);
@@ -656,16 +664,17 @@ function mockInference(imageElement) {
       for (let i = 0; i < d.length; i+=4) { r+=d[i]; g+=d[i+1]; b+=d[i+2]; }
       r/=(d.length/4); g/=(d.length/4); b/=(d.length/4);
 
-      // Heuristic: bluish → water, brownish → waste, greenish → safe
+      // Heuristic: 10 classes
+      // turbid, clear, OD, waste, drainage, healthy, clean, turbid2, hazard, sanitation
       let scores;
       if (b > r && b > g) {
-        scores = [0.58, 0.15, 0.04, 0.06, 0.09, 0.08]; // turbid water
+        scores = [0.48, 0.10, 0.03, 0.04, 0.08, 0.05, 0.07, 0.09, 0.03, 0.03]; // turbid water
       } else if (g > r && g > b) {
-        scores = [0.06, 0.08, 0.07, 0.05, 0.10, 0.64]; // healthy
+        scores = [0.04, 0.10, 0.04, 0.03, 0.05, 0.40, 0.20, 0.04, 0.05, 0.05]; // healthy/clean
       } else if (r > g && r > b) {
-        scores = [0.08, 0.04, 0.22, 0.46, 0.12, 0.08]; // waste
+        scores = [0.05, 0.04, 0.18, 0.25, 0.08, 0.04, 0.05, 0.08, 0.12, 0.11]; // waste/OD
       } else {
-        scores = [0.12, 0.10, 0.15, 0.18, 0.36, 0.09]; // drainage
+        scores = [0.08, 0.07, 0.08, 0.08, 0.28, 0.08, 0.09, 0.08, 0.08, 0.10]; // drainage
       }
 
       // Add small noise
@@ -692,16 +701,39 @@ dropzone.addEventListener('drop', e => {
 });
 fileInput.addEventListener('change', e => handleFile(e.target.files[0]));
 
+function showError(msg) {
+  const dz = document.getElementById('dropzone');
+  dz.style.borderColor = '#ef4444';
+  dz.style.background = 'rgba(239,68,68,0.05)';
+  document.getElementById('drop-msg').innerHTML =
+    '<span style="color:#ef4444;font-size:13px">❌ ' + msg + '</span>';
+  setTimeout(() => {
+    dz.style.borderColor = '';
+    dz.style.background = '';
+    document.getElementById('drop-msg').innerHTML =
+      '<div class="drop-title">Drop aerial image here</div><div class="drop-sub">512 × 512 px only — JPG, PNG, WebP</div>';
+  }, 3000);
+}
+
 function handleFile(file) {
   if (!file || !file.type.startsWith('image/')) return;
   const reader = new FileReader();
   reader.onload = ev => {
-    const img = document.getElementById('preview-img');
-    img.src = ev.target.result;
-    document.getElementById('preview-wrap').style.display = 'block';
-    document.getElementById('img-name').textContent = file.name;
-    document.getElementById('analyse-btn').style.display = 'block';
-    document.getElementById('result-card').style.display = 'none';
+    // Check dimensions before accepting
+    const testImg = new Image();
+    testImg.onload = function() {
+      if (testImg.width !== 512 || testImg.height !== 512) {
+        showError('Image must be exactly 512 × 512 px. Yours is ' + testImg.width + ' × ' + testImg.height);
+        return;
+      }
+      const img = document.getElementById('preview-img');
+      img.src = ev.target.result;
+      document.getElementById('preview-wrap').style.display = 'block';
+      document.getElementById('img-name').textContent = file.name + ' (512×512 ✓)';
+      document.getElementById('analyse-btn').style.display = 'block';
+      document.getElementById('result-card').style.display = 'none';
+    };
+    testImg.src = ev.target.result;
   };
   reader.readAsDataURL(file);
 }
@@ -807,6 +839,8 @@ function addPin() {
 // INIT
 // ─────────────────────────────────────────────
 loadModel();
+
+}); // end window.addEventListener load
 </script>
 
 </body>
